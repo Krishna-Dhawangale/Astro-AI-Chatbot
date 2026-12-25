@@ -1,0 +1,14 @@
+{
+  "total_rule_based_checked": 1638,
+  "known_time_checked": 1542,
+  "unknown_time_checked": 96,
+  "sft_evidence_builder_uses_rashi": true,
+  "compact_exporter_bug_identified_and_fixed": "run_phase14_1a_rule_based_review.py previously read .get('sign') and .get('lord_house') instead of .get('rashi') and .get('house_lord_placement'). Fixed in run_phase14_1a_rule_based_review.py; backend/dataset/sft_evidence_builder.py already mapped rashi, house, lordship, dignity, and Dasha correctly.",
+  "master_known_time_missing_lagna_rashi": 0,
+  "master_known_time_missing_planet_rashi": 0,
+  "master_known_time_missing_planet_house": 0,
+  "master_known_time_missing_house_lordship": 0,
+  "master_known_time_missing_dignity": 0,
+  "master_known_time_missing_dasha": 0,
+  "sft_prompt_missing_lagna_line": 0
+}

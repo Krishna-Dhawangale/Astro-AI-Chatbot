@@ -1,0 +1,11 @@
+{
+  "axes": [
+    "A_unseen_profiles_familiar_question_ids",
+    "B_unseen_profiles_unseen_question_ids",
+    "C_unseen_semantic_question_families",
+    "D_paraphrased_wording_robustness",
+    "E_missing_info_and_conflicting_evidence"
+  ],
+  "planned_additional_prompts": 50,
+  "test_partition_status": "untouched_reserved_for_final_benchmark"
+}

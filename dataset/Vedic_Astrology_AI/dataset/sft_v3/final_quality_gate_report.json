@@ -1,0 +1,49 @@
+{
+  "sft_v3_dir": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v3",
+  "gate_changes_total": 40,
+  "gate_changes_by_reason": {
+    "side_business_startup_restored": 8,
+    "travel_dasha_intent_fix": 24,
+    "followup_gate_intent_fix": 8
+  },
+  "evidence_support_failures": [],
+  "parent_history_sync_updates": 18,
+  "transit_implication_flagged_count": 827,
+  "transit_implication_sample_ids": [
+    "PILOT_EX_0003",
+    "PILOT_EX_0004",
+    "PILOT_EX_0021",
+    "PILOT_EX_0025",
+    "PILOT_EX_0028",
+    "PILOT_EX_0036",
+    "PILOT_EX_0049",
+    "PILOT_EX_0052",
+    "PILOT_EX_0065",
+    "PILOT_EX_0066",
+    "PILOT_EX_0068",
+    "PILOT_EX_0078",
+    "P50_EX_0087",
+    "P50_EX_0099",
+    "P50_EX_0103",
+    "P50_EX_0110",
+    "P50_EX_0111",
+    "P50_EX_0113",
+    "P50_EX_0120",
+    "P50_EX_0126"
+  ],
+  "sft_v3_counts": {
+    "train": 2764,
+    "validation": 372,
+    "test": 366
+  },
+  "sft_v3_total": 3502,
+  "frozen_eval_manifest": {
+    "frozen_validation_file": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v3\\validation_sft.jsonl",
+    "frozen_validation_sha256": "84bb95118e133175095943eb51056cb01709e6022024418b482d28dfd1dfff80",
+    "frozen_validation_count": 372,
+    "frozen_test_file": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v3\\test_sft.jsonl",
+    "frozen_test_sha256": "5f4c7e4d16f905c147d03b9e77733a3f507c95c7584871cf2cb8ba323f2c7531",
+    "frozen_test_count": 366,
+    "note": "Validation and test partitions are frozen before model benchmarking; do not use test results for model selection."
+  }
+}

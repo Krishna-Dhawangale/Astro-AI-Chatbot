@@ -1,0 +1,29 @@
+{
+  "rule_based_scope_total": 1638,
+  "classification_counts": {
+    "RETAIN_UNCHANGED": 1144,
+    "DETERMINISTIC_CORRECTION": 341,
+    "EXCLUDE_FROM_INITIAL_SFT": 153
+  },
+  "reason_counts": {
+    "retained_valid_rule_based_response": 1144,
+    "health_symptom_mismatch_fix": 46,
+    "existing_business_advice_fix": 60,
+    "followup_intent_specific_rewrite": 45,
+    "dasha_advisory_intent_addition": 125,
+    "excess_identical_health_disclaimer_template": 153,
+    "unknown_time_iso_date_stripped": 55,
+    "dasha_advisory_intent_addition+unknown_time_iso_date_stripped": 10
+  },
+  "master_dataset_modified": false,
+  "sft_v1_baseline_modified": false,
+  "sft_v2_included_total": 3502,
+  "sft_v2_by_split": {
+    "train": 2764,
+    "validation": 372,
+    "test": 366
+  },
+  "sft_v2_rule_based_count": 1485,
+  "gemini_calls_made": 0,
+  "astrology_api_calls_made": 0
+}

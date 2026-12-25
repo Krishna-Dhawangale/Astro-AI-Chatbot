@@ -1,0 +1,35 @@
+{
+  "sft_v2_dir": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v2",
+  "included_total": 3502,
+  "by_split": {
+    "train": 2764,
+    "validation": 372,
+    "test": 366
+  },
+  "by_domain": {
+    "career": 781,
+    "marriage": 747,
+    "finance": 760,
+    "health": 205,
+    "follow_up": 138,
+    "fact": 122,
+    "dasha": 556,
+    "out_of_scope": 190,
+    "education": 3
+  },
+  "by_language": {
+    "en": 2905,
+    "hinglish": 594,
+    "hi": 3
+  },
+  "by_route": {
+    "LLM_RENDERER": 1727,
+    "RULE_BASED": 1485,
+    "DIRECT": 100,
+    "UNSUPPORTED": 190
+  },
+  "by_birth_time": {
+    "known_time": 3262,
+    "unknown_time": 240
+  }
+}

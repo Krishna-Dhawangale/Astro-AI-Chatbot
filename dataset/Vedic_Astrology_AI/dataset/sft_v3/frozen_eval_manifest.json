@@ -1,0 +1,9 @@
+{
+  "frozen_validation_file": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v3\\validation_sft.jsonl",
+  "frozen_validation_sha256": "84bb95118e133175095943eb51056cb01709e6022024418b482d28dfd1dfff80",
+  "frozen_validation_count": 372,
+  "frozen_test_file": "C:\\Users\\This PC\\OneDrive\\Desktop\\Astro-AI-Chatbot\\dataset\\phase14\\sft_v3\\test_sft.jsonl",
+  "frozen_test_sha256": "5f4c7e4d16f905c147d03b9e77733a3f507c95c7584871cf2cb8ba323f2c7531",
+  "frozen_test_count": 366,
+  "note": "Validation and test partitions are frozen before model benchmarking; do not use test results for model selection."
+}
