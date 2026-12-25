@@ -1,0 +1,72 @@
+# Benchmark 500 Configuration (Provisional until 1,500-question bank & distribution workbook are imported)
+dataset_version: "v1.0"
+random_seed: 42
+reference_date: "2026-10-15T00:00:00+00:00"
+language: "en"
+
+calculation_convention:
+  zodiac_system: "Sidereal"
+  ayanamsa: "Lahiri"
+  house_system: "Whole-Sign"
+  observation_point: "Topocentric"
+  node_convention: "Mean Node (Ketu = Rahu + 180)"
+  dasha_convention: "Vimshottari (120 years, 365.242199 days/year)"
+  strict_mode: true
+
+candidate_pool:
+  initial_target: 200000
+  expandable_target: 450000
+  flattening_exponent: 0.7
+
+master_charts:
+  total: 500
+  known_birth_time: 470
+  unknown_birth_time: 30
+  age_distribution:
+    "18-25": { known: 118, unknown: 7, total: 125 }
+    "26-35": { known: 188, unknown: 12, total: 200 }
+    "36-50": { known: 117, unknown: 8, total: 125 }
+    "51+":   { known: 47,  unknown: 3, total: 50 }
+  geography:
+    india: 425
+    international: 75
+
+optimization_targets:
+  level_1_known_time:
+    lagna: { unique: 12, target_per_value: "39-40" }
+    moon_rashi: { unique: 12, target_per_value: "39-40" }
+    moon_nakshatra: { unique: 27, target_per_value: "17-18" }
+    moon_pada: { unique: 4, target_per_value: "117-118" }
+    active_mahadasha: { unique: 9, target_per_value: "52-53" }
+    active_antardasha: { unique: 9, target_per_value: "52-53" }
+  level_3_primary:
+    combination: "lagna x moon_rashi x active_mahadasha"
+    distinct_target: "400-450"
+    soft_max_per_cell: 3
+  special_conditions:
+    unknown_birth_time: 30
+    retrograde_planet: 50
+    debilitated_planet: 50
+    exalted_planet: 50
+    conflicting_evidence: 50
+    no_applicable_rule: 60
+    combust_planet: null  # Provisionally disabled: no approved combustion rule table
+
+questions_and_examples:
+  questions_per_chart: 8
+  total_examples: 4000
+  max_uses_per_question: 3
+  sampling_distribution:
+    career: 800
+    marriage: 800
+    finance: 800
+    dasha_timing: 650
+    health: 350
+    chart_facts: 210
+    follow_up: 200
+    out_of_scope: 190
+
+split:
+  method: "chart_id"
+  train_charts: 450   # 423 known + 27 unknown -> 3,600 examples
+  val_charts: 50      # 47 known + 3 unknown -> 400 examples
