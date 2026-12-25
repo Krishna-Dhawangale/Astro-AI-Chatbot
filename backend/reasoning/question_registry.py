@@ -7,7 +7,18 @@ Defines required evidence, Stage 8 rules, and default answer strategies for
 known astrology question intents. Enables dynamic answer synthesis without hardcoded answers.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
+
+EIGHT_QUESTION_CATEGORIES: Tuple[str, ...] = (
+    "career",
+    "marriage",
+    "finance",
+    "education",
+    "property",
+    "health",
+    "multi_domain",
+    "dasha_timing",
+)
 
 
 QUESTION_STRATEGIES: Dict[str, Dict[str, Any]] = {
@@ -44,11 +55,19 @@ QUESTION_STRATEGIES: Dict[str, Dict[str, Any]] = {
         "answer_strategy": "DIRECT_API",
         "domain": "astrology_fact"
     },
+    "dasha_timing": {
+        "required_evidence": ["mahadasha", "antardasha", "moon_rashi"],
+        "rules": ["DASHA_PERIOD_ACTIVE"],
+        "answer_strategy": "LOCAL_TIMING_SYNTHESIS",
+        "domain": "dasha_timing",
+        "requires_birth_time": True,
+    },
     "current_dasha_lookup": {
         "required_evidence": ["mahadasha", "antardasha"],
-        "rules": [],
+        "rules": ["DASHA_PERIOD_ACTIVE"],
         "answer_strategy": "DIRECT_API",
-        "domain": "astrology_fact"
+        "domain": "dasha_timing",
+        "requires_birth_time": True,
     },
     "moon_longitude_lookup": {
         "required_evidence": ["moon_longitude"],

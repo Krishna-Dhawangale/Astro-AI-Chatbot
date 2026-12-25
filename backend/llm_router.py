@@ -434,6 +434,7 @@ async def stream_cascading_router(
     custom_httpx_client: Optional[httpx.AsyncClient] = None,
     custom_gemini_client: Optional[Any] = None,
     local_fallback_text: Optional[str] = None,
+    gemini_only: bool = False,
 ) -> AsyncGenerator[Tuple[str, Dict[str, Any]], None]:
     """
     Cascades sequentially through:
@@ -471,16 +472,17 @@ async def stream_cascading_router(
         active_groq_accounts.append(acc2)
 
     # 1. Tier 1: Groq Account 1 (Primary) -> Tier 2: Groq Account 2 (Millisecond Failover)
-    for acc in active_groq_accounts:
-        for model in GROQ_MODELS:
-            candidate_providers.append({
-                "type": "groq",
-                "account_id": acc["account_id"],
-                "api_key": acc["api_key"],
-                "model": model,
-                "url": GROQ_BASE_URL,
-                "timeout": 4.0,
-            })
+    if not gemini_only:
+        for acc in active_groq_accounts:
+            for model in GROQ_MODELS:
+                candidate_providers.append({
+                    "type": "groq",
+                    "account_id": acc["account_id"],
+                    "api_key": acc["api_key"],
+                    "model": model,
+                    "url": GROQ_BASE_URL,
+                    "timeout": 4.0,
+                })
 
     # 2. Tier 3: Backup Google Gemini LLM (used if both Groq Account 1 and Account 2 reach limits)
     gemini_client = custom_gemini_client
@@ -500,8 +502,8 @@ async def stream_cascading_router(
                 "timeout": 8.0,
             })
 
-    # 3. Tertiary fallback: OpenRouter Tier (if key configured)
-    if openrouter_key:
+    # 3. Tertiary fallback: OpenRouter Tier (if key configured and not gemini_only)
+    if openrouter_key and not gemini_only:
         for model in OPENROUTER_MODELS:
             candidate_providers.append({
                 "type": "openrouter",
@@ -705,6 +707,11 @@ async def stream_cascading_router(
                 return
 
             # Otherwise, failover before sending chunks is safe: proceed to next provider in loop
+
+    if gemini_only:
+        raise RuntimeError(
+            f"All Gemini teacher models failed when gemini_only=True; refusing silent fallback. Attempts: {execution_attempts}"
+        )
 
     # Tier 5: Local Deterministic Rule Fallback (if all network providers failed or unconfigured)
     logger.warning("All LLM providers exhausted or unconfigured. Activating Local Rule Fallback.")

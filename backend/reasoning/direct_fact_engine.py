@@ -40,6 +40,143 @@ WORD_TO_HOUSE = {
 
 HOUSE_ORDINAL_PATTERN = r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\d{1,2}\s*(?:st|nd|rd|th)?)\b"
 
+_FACT_TYPO_FIXES = (
+    ("jpuiter", "jupiter"),
+    ("juptier", "jupiter"),
+    ("mercry", "mercury"),
+    ("satrun", "saturn"),
+    ("venis", "venus"),
+    ("huose", "house"),
+    ("plcaed", "placed"),
+    ("naskhatra", "nakshatra"),
+    ("nakshatr ", "nakshatra "),
+    ("rahsi", "rashi"),
+    ("chrat", "chart"),
+    ("combsut", "combust"),
+    ("curent", "current"),
+    ("lagan", "lagna"),
+    ("dasa", "dasha"),
+    ("wil ", "will "),
+    ("shoud ", "should "),
+    ("strnog", "strong"),
+)
+
+_PLANET_ALIASES = {
+    "sun": "Sun", "surya": "Sun", "soorya": "Sun",
+    "moon": "Moon", "chandra": "Moon", "chandrama": "Moon",
+    "mars": "Mars", "mangal": "Mars", "mangala": "Mars",
+    "mercury": "Mercury", "budh": "Mercury", "budha": "Mercury",
+    "jupiter": "Jupiter", "guru": "Jupiter", "brihaspati": "Jupiter",
+    "venus": "Venus", "shukra": "Venus",
+    "saturn": "Saturn", "shani": "Saturn",
+    "rahu": "Rahu",
+    "ketu": "Ketu",
+}
+
+_HINGLISH_MARKERS = (
+    "kya", "mera", "meri", "mere", "mein", "hai", "hain", "ka ", "ki ", "ke ",
+    "kis ", "kahan", "kab", "batao", "bataiye", "bata dijiye", "dhanyavaad",
+    "kundli", "kundali", "uchch", "neech", "swami", "ast ", "rahat", "sudhregi",
+    "mushkil", "achhi", "achha", "karu", "karun", "sarkari", "naukri", "chahiye",
+    "lag raha", "samjhao", "chhota", "karke", "aapka", "aapki", "janni",
+)
+
+
+def normalize_factual_query_text(question: str) -> str:
+    """Normalizes common spelling typos and Romanized Hindi aliases in factual queries."""
+    ql = (question or "").lower().strip()
+    for typo, fix in _FACT_TYPO_FIXES:
+        ql = ql.replace(typo, fix)
+    return ql
+
+
+def detect_query_language(question: str, default_lang: Optional[str] = None) -> str:
+    """Detects whether a question is English, Hinglish, or an explicit Hindi request."""
+    ql = (question or "").lower()
+    if any(w in ql for w in ("in hindi", "hindi please", "hindi mein")):
+        return "hindi"
+    if default_lang in ("en", "hinglish", "hindi"):
+        return default_lang
+    if any(m in ql for m in _HINGLISH_MARKERS):
+        return "hinglish"
+    return "en"
+
+
+def parse_factual_query(question: str, default_lang: str = "en") -> Dict[str, Any]:
+    """
+    Entity-aware and attribute-aware factual parser.
+    Never defaults to Moon when another planet or Lagna/Lagna lord is explicitly requested.
+    """
+    ql = normalize_factual_query_text(question)
+    lang = detect_query_language(question, default_lang=default_lang)
+
+    # Disambiguate Hinglish 'rahu' = 'remain/stay' (e.g., 'private mein hi rahu?')
+    ql_for_planets = re.sub(r"\b(?:mein\s+hi\s+|hi\s+)rahu\b", "remain", ql)
+
+    requested_entity: Optional[str] = None
+    for alias, canonical in _PLANET_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", ql_for_planets):
+            requested_entity = canonical
+            break
+
+    # Lagna lord / Ascendant lord takes precedence over bare Lagna
+    is_lagna_lord = bool(
+        re.search(r"\b(?:lagna|ascendant|rising\s+sign)\s*(?:ka\s+)?(?:lord|ruler|swami)\b", ql)
+        or "lord of lagna" in ql
+        or "lord of ascendant" in ql
+    )
+    is_rashi_lord = bool(
+        re.search(r"\b(?:rashi|moon\s+sign)\s*(?:ka\s+)?(?:lord|ruler|swami)\b", ql)
+        or "lord of rashi" in ql
+    )
+
+    if is_lagna_lord:
+        requested_entity = "Lagna"
+        requested_attribute = "lord"
+    elif is_rashi_lord:
+        requested_entity = "Moon"
+        requested_attribute = "rashi_lord"
+    elif any(w in ql for w in ("lagna", "ascendant", "rising sign")) and requested_entity is None:
+        requested_entity = "Lagna"
+        requested_attribute = "rashi"
+    else:
+        # Determine requested attribute
+        if re.search(r"\b(?:combust|astangata|ast)\b", ql):
+            requested_attribute = "combustion"
+        elif any(w in ql for w in ("retrograde", "vakri")):
+            requested_attribute = "retrograde"
+        elif "nakshatra" in ql or "birth star" in ql:
+            requested_attribute = "nakshatra"
+            if requested_entity is None:
+                requested_entity = "Moon"
+        elif "pada" in ql:
+            requested_attribute = "pada"
+            if requested_entity is None:
+                requested_entity = "Moon"
+        elif any(w in ql for w in ("strong", "weak", "strength")):
+            requested_attribute = "strength"
+        elif any(w in ql for w in ("exalted", "debilitated", "dignity", "uchch", "neech")):
+            requested_attribute = "dignity"
+        elif "house" in ql or "bhava" in ql or "ghar" in ql:
+            requested_attribute = "house"
+        elif "degree" in ql or "longitude" in ql:
+            requested_attribute = "degree"
+        elif any(w in ql for w in ("rashi", "sign", "zodiac")):
+            requested_attribute = "rashi"
+            if requested_entity is None:
+                requested_entity = "Moon"
+        elif any(w in ql for w in ("dasha", "mahadasha", "antardasha")):
+            requested_attribute = "dasha_period"
+        else:
+            requested_attribute = "placement"
+
+    return {
+        "intent": "factual_lookup",
+        "requested_entity": requested_entity,
+        "requested_attribute": requested_attribute,
+        "language": lang,
+    }
+
 
 def extract_house_lord_query(q_low: str) -> Optional[int]:
     """Extracts target house number for house lord lookups, ignoring multi-request / compound queries."""
@@ -131,7 +268,7 @@ def is_all_placements_query(q_low: str) -> bool:
 def is_direct_fact_query(question: str, intent: Optional[str] = None) -> bool:
     """
     Returns True if the user question is a direct factual calculation/lookup query.
-    Rejects multi-domain, causal, comparative, or advisory queries.
+    Rejects multi-domain, causal, comparative, or advisory queries (including Dasha advice).
     """
     if not question:
         return False
@@ -140,7 +277,7 @@ def is_direct_fact_query(question: str, intent: Optional[str] = None) -> bool:
     if intent == "multi_domain":
         return False
 
-    q_lower = question.lower().strip()
+    q_lower = normalize_factual_query_text(question)
 
     if is_all_placements_query(q_lower):
         return True
@@ -162,16 +299,42 @@ def is_direct_fact_query(question: str, intent: Optional[str] = None) -> bool:
 
     # Exclude complex interpretative, causal, advisory, or timing/prediction queries
     complex_exclusions = [
-        "when", "timing", "kab", "will i", "predict", "why", "how is", "affect", "suit me",
-        "career", "marriage", "improve", "future", "tired", "health", "should i", "move from",
-        "transition", "switch", "explain", "change", "overall", "situation", "detail",
-        "relate", "connect", "influence", "impact", "how does", "how will", "matters"
+        "when", "timing", "kab", "will i", "will my", "will this", "predict", "why", "how is", "affect", "suit me",
+        "career", "marriage", "shaadi", "job", "chhod", "professional", "business", "finance", "money", "paisa",
+        "improve", "future", "tired", "health", "should i", "shoud i", "chahiye", "kya mujhe", "move from",
+        "transition", "switch", "explain", "change", "overall", "situation", "detail", "what does my chart say",
+        "relate", "connect", "influence", "impact", "how does", "how will", "matters", "wait", "agli dasha",
+        "next dasha", "next antardasha", "upcoming", "is it okay", "okay to", "which areas", "bring relief",
+        "good results", "mean", "indicate", "safe to", "weight", "control",
+        # Phase 12.4: Dasha advice / emotional / Hinglish interpretive exclusions
+        "rahat", "relief", "stuck", "achhi", "achhe", "theek", "hard on", "mushkil", "sudhregi",
+        "dene wali", "laayegi", "kya karun", "kya hoga", "kya degi", "kya laayegi", "making a move",
+        "nayi shuru", "naya shuru", "kuch naya", "sarkari", "private", "naukri", "mein hi rahu",
+        "strong", "weak", "strength", "lucky", "bad time", "bura time", "achha time", "focus",
     ]
     if any(kw in q_lower for kw in complex_exclusions):
+        # Allow pure Dasha start/end date lookups ONLY (never "is starting", "shuru karna", "shuru hone wali")
+        is_pure_dasha_date_lookup = (
+            any(w in q_lower for w in ("dasha", "mahadasha", "antardasha"))
+            and (
+                bool(re.search(r"\b(?:when\s+(?:does|will)|kab\s+(?:khatam|shuru)|kitna\s+time|end\s+date|start\s+date)\b", q_lower))
+                or any(w in q_lower for w in ("khatam hogi", "shuru hogi", "dasha end"))
+            )
+            and not any(w in q_lower for w in ("good", "bad", "relief", "rahat", "stuck", "achh", "mushkil", "should", "career", "marriage", "finance", "health", "lucky", "bura", "hard on", "problems", "dene wali", "theek rahega", "safe hai"))
+        )
+        if is_pure_dasha_date_lookup:
+            return True
         if any(f in q_lower for f in ["what is my moon sign", "what is my sun sign", "what is my lagna", "what is my nakshatra", "what is my current mahadasha", "what is my dasha", "lagna different", "difference between"]):
             if not any(t in q_lower for t in ["when will", "when is", "when get", "marri", "job", "career", "move", "transition", "should i", "relate", "house"]):
                 return True
         return False
+
+    # Entity-aware planetary attribute lookups
+    parsed = parse_factual_query(question)
+    if parsed.get("requested_entity") and parsed.get("requested_attribute") in (
+        "rashi", "nakshatra", "pada", "house", "degree", "dignity", "retrograde", "combustion", "lord", "rashi_lord"
+    ):
+        return True
 
     for category, patterns in DIRECT_FACT_PATTERNS.items():
         if any(p in q_lower for p in patterns):

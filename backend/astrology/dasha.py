@@ -39,21 +39,41 @@ def calculate_vimshottari_dasha(
                 "raw_hierarchy": hierarchy
             }
 
-    # 2. Local Astronomical Computation from Moon Longitude
-    moon_deg = moon_longitude % 360
-    nakshatra_idx = int(moon_deg // NAKSHATRA_SPAN)
-    deg_in_nak = moon_deg % NAKSHATRA_SPAN
-    fraction_traversed = deg_in_nak / NAKSHATRA_SPAN
+    # 2. Local Astronomical Computation from Moon Longitude (delegates to unified engine)
+    if current_dt.tzinfo is None:
+        current_dt = current_dt.replace(tzinfo=timezone.utc)
+    try:
+        try:
+            from backend.dasha_calculator import calculate_strict_vimshottari_dasha
+        except ImportError:
+            from dasha_calculator import calculate_strict_vimshottari_dasha
+        res = calculate_strict_vimshottari_dasha(
+            birth_dt_utc=current_dt,
+            moon_longitude=moon_longitude,
+            reference_dt_utc=current_dt,
+        )
+        return {
+            "source": "MoonLongitudeCalculation",
+            "current_mahadasha": res["active_mahadasha"],
+            "current_antardasha": res["active_antardasha"],
+            "remaining_years_in_mahadasha": round(res["remaining_birth_mahadasha_years"], 2),
+            "nakshatra_index": res["birth_nakshatra_index"],
+        }
+    except Exception:
+        moon_deg = moon_longitude % 360
+        nakshatra_idx = int(moon_deg // NAKSHATRA_SPAN)
+        deg_in_nak = moon_deg % NAKSHATRA_SPAN
+        fraction_traversed = deg_in_nak / NAKSHATRA_SPAN
 
-    lord_idx = nakshatra_idx % len(DASHA_LORDS)
-    start_lord, total_years = DASHA_LORDS[lord_idx]
+        lord_idx = nakshatra_idx % len(DASHA_LORDS)
+        start_lord, total_years = DASHA_LORDS[lord_idx]
 
-    remaining_years = total_years * (1.0 - fraction_traversed)
+        remaining_years = total_years * (1.0 - fraction_traversed)
 
-    return {
-        "source": "MoonLongitudeCalculation",
-        "current_mahadasha": start_lord,
-        "current_antardasha": DASHA_LORDS[(lord_idx + 1) % len(DASHA_LORDS)][0],
-        "remaining_years_in_mahadasha": round(remaining_years, 2),
-        "nakshatra_index": nakshatra_idx
-    }
+        return {
+            "source": "MoonLongitudeCalculation",
+            "current_mahadasha": start_lord,
+            "current_antardasha": DASHA_LORDS[(lord_idx + 1) % len(DASHA_LORDS)][0],
+            "remaining_years_in_mahadasha": round(remaining_years, 2),
+            "nakshatra_index": nakshatra_idx
+        }

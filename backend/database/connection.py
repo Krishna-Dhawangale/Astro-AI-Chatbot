@@ -6,6 +6,7 @@ from typing import Any, AsyncGenerator, Dict, Tuple
 from urllib.parse import quote_plus, unquote
 
 from dotenv import load_dotenv
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -135,6 +136,10 @@ async def init_db() -> None:
         logger.info("[DATABASE] Initializing PostgreSQL database tables on Neon/PostgreSQL...")
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # Non-destructive column migration for existing users table
+            await conn.execute(
+                text("ALTER TABLE users ADD COLUMN IF NOT EXISTS birth_time_known BOOLEAN NOT NULL DEFAULT TRUE;")
+            )
         print("[DATABASE] PostgreSQL tables initialized successfully via async engine.", flush=True)
         logger.info("[DATABASE] PostgreSQL tables initialized successfully via async engine.")
     except Exception as exc:

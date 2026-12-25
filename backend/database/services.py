@@ -10,10 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 try:
     from backend.database.connection import AsyncSessionLocal
-    from backend.database.models import ChatMessage, ChatSession, User
+    from backend.database.models import BirthChart, ChatMessage, ChatSession, DatasetExample, User
 except ImportError:
     from database.connection import AsyncSessionLocal
-    from database.models import ChatMessage, ChatSession, User
+    from database.models import BirthChart, ChatMessage, ChatSession, DatasetExample, User
 
 logger = logging.getLogger(__name__)
 
@@ -546,3 +546,320 @@ async def mark_query_resolved(
         await db.commit()
         await db.refresh(msg)
     return msg
+
+
+# ==============================================================================
+# PHASE 2: PSEUDONYMOUS BIRTH CHART & DATASET EXAMPLE SERVICES
+# ==============================================================================
+
+VALID_QUESTION_TYPES = {
+    "career", "marriage", "finance", "education",
+    "property", "health", "multi_domain", "dasha_timing",
+}
+VALID_VERDICTS = {"favorable", "mixed", "challenging", "unavailable"}
+VALID_SOURCES = {"live_user", "synthetic_test", "curated"}
+
+# Verified Stage 8 + Question Registry rule IDs
+VERIFIED_RULE_IDS = {
+    # Career
+    "CAREER_10TH_LORD_PLACEMENT", "CAREER_KARAKA_PRESENCE", "CAREER_KARAKA_DIGNITY",
+    "CAREER_RELEVANT_HOUSE_EVIDENCE", "CAREER_DASHA_ACTIVATION", "CAREER_TRANSIT_ACTIVATION",
+    "CAREER_DASHA_TRANSIT_COMBINATION", "CAREER_MULTI_FACTOR_ACTIVATION",
+    # Marriage
+    "MARRIAGE_7TH_LORD_PLACEMENT", "MARRIAGE_KARAKA_PRESENCE", "MARRIAGE_KARAKA_DIGNITY",
+    "MARRIAGE_RELEVANT_HOUSE_EVIDENCE", "MARRIAGE_DASHA_ACTIVATION", "MARRIAGE_TRANSIT_ACTIVATION",
+    "MARRIAGE_DASHA_TRANSIT_COMBINATION", "MARRIAGE_MULTI_FACTOR_ACTIVATION",
+    # Finance
+    "FINANCE_2ND_LORD_PLACEMENT", "FINANCE_11TH_LORD_PLACEMENT", "FINANCE_KARAKA_PRESENCE",
+    "FINANCE_KARAKA_DIGNITY", "FINANCE_RELEVANT_HOUSE_EVIDENCE", "FINANCE_DASHA_ACTIVATION",
+    "FINANCE_TRANSIT_ACTIVATION", "FINANCE_DASHA_TRANSIT_COMBINATION", "FINANCE_MULTI_FACTOR_ACTIVATION",
+    # Education
+    "EDUCATION_4TH_LORD_PLACEMENT", "EDUCATION_5TH_LORD_PLACEMENT", "EDUCATION_KARAKA_PRESENCE",
+    "EDUCATION_KARAKA_DIGNITY", "EDUCATION_RELEVANT_HOUSE_EVIDENCE", "EDUCATION_DASHA_ACTIVATION",
+    "EDUCATION_TRANSIT_ACTIVATION", "EDUCATION_DASHA_TRANSIT_COMBINATION", "EDUCATION_MULTI_FACTOR_ACTIVATION",
+    # Property
+    "PROPERTY_4TH_LORD_PLACEMENT", "PROPERTY_KARAKA_PRESENCE", "PROPERTY_KARAKA_DIGNITY",
+    "PROPERTY_RELEVANT_HOUSE_EVIDENCE", "PROPERTY_DASHA_ACTIVATION", "PROPERTY_TRANSIT_ACTIVATION",
+    "PROPERTY_DASHA_TRANSIT_COMBINATION", "PROPERTY_MULTI_FACTOR_ACTIVATION",
+    # Health & Multi-domain
+    "HEALTH_LAGNA_VITALITY", "HEALTH_6TH_LORD_WELLNESS", "HEALTH_12TH_HOUSE_REST", "HEALTH_DASHA_ENERGY",
+    "MULTI_DOMAIN_RULE_MERGER",
+}
+
+
+def compute_profile_hash(
+    birth_year: int,
+    birth_month: int,
+    birth_day: int,
+    birth_time_known: bool,
+    birth_hour: Optional[float],
+    latitude: float,
+    longitude: float,
+    timezone_offset: float = 5.5,
+    calculation_engine_version: str = "lahiri_v1",
+    calculation_config: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Deterministic fingerprint of normalized birth details & calculation configuration.
+    Excludes user PII (name, email, user_id).
+    """
+    import hashlib
+    import json
+
+    cfg = calculation_config or {"ayanamsa": "Lahiri", "house_system": "Placidus"}
+    normalized_hour = round(float(birth_hour), 4) if (birth_time_known and birth_hour is not None) else None
+    payload = {
+        "dob": f"{int(birth_year):04d}-{int(birth_month):02d}-{int(birth_day):02d}",
+        "birth_time_known": bool(birth_time_known),
+        "birth_hour": normalized_hour,
+        "latitude": round(float(latitude), 4),
+        "longitude": round(float(longitude), 4),
+        "timezone": round(float(timezone_offset), 2),
+        "calculation_engine_version": calculation_engine_version,
+        "calculation_config": cfg,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def get_or_create_birth_chart(
+    db: AsyncSession,
+    *,
+    birth_year: int,
+    birth_month: int,
+    birth_day: int,
+    birth_time_known: bool,
+    birth_hour: Optional[float],
+    latitude: float,
+    longitude: float,
+    timezone_offset: float = 5.5,
+    chart_facts: Optional[Dict[str, Any]] = None,
+    user_id: Optional[Union[str, uuid.UUID]] = None,
+    chart_facts_version: str = "v1.0",
+    chart_profile_version: str = "v1.0",
+    calculation_engine_version: str = "lahiri_v1",
+    calculation_config: Optional[Dict[str, Any]] = None,
+    cohort: str = "live_user",
+    split: str = "unassigned",
+    explicit_chart_id: Optional[str] = None,
+) -> BirthChart:
+    """
+    Reuses a BirthChart ONLY when the normalized birth profile and calculation
+    configuration match (profile_hash). Never keys on user name or user_id alone.
+    """
+    cfg = calculation_config or {"ayanamsa": "Lahiri", "house_system": "Placidus"}
+    p_hash = compute_profile_hash(
+        birth_year=birth_year,
+        birth_month=birth_month,
+        birth_day=birth_day,
+        birth_time_known=birth_time_known,
+        birth_hour=birth_hour,
+        latitude=latitude,
+        longitude=longitude,
+        timezone_offset=timezone_offset,
+        calculation_engine_version=calculation_engine_version,
+        calculation_config=cfg,
+    )
+
+    result = await db.execute(select(BirthChart).where(BirthChart.profile_hash == p_hash))
+    existing = result.scalars().first()
+    if existing:
+        return existing
+
+    chart_id = explicit_chart_id or f"C_{p_hash[:12].upper()}"
+    user_uuid = coerce_uuid(user_id) if user_id else None
+    chart = BirthChart(
+        chart_id=chart_id,
+        user_id=user_uuid,
+        profile_hash=p_hash,
+        birth_time_known=bool(birth_time_known),
+        chart_facts=chart_facts or {},
+        chart_facts_version=chart_facts_version,
+        chart_profile_version=chart_profile_version,
+        calculation_engine_version=calculation_engine_version,
+        calculation_config=cfg,
+        cohort=cohort,
+        split=split,
+    )
+    db.add(chart)
+    await db.commit()
+    await db.refresh(chart)
+    return chart
+
+
+async def save_dataset_example(
+    db: AsyncSession,
+    *,
+    chart_id: str,
+    question_type: str,
+    user_question: str,
+    chart_facts: Dict[str, Any],
+    fired_rules: List[str],
+    citations: List[str],
+    verdict: str,
+    response: str,
+    rationale: Optional[Dict[str, Any]] = None,
+    conversation_history: Optional[List[Dict[str, Any]]] = None,
+    question_id: Optional[str] = None,
+    source: str = "live_user",
+    chart_facts_version: str = "v1.0",
+    rule_engine_version: str = "stage8_v1",
+    teacher_model: Optional[str] = None,
+    dataset_version: str = "live_v1",
+    split: str = "unassigned",
+    explicit_example_id: Optional[str] = None,
+) -> DatasetExample:
+    """
+    Persists a new DatasetExample linked to chart_id with review_status='pending'.
+    """
+    if question_type not in VALID_QUESTION_TYPES:
+        raise ValueError(f"Invalid question_type: {question_type}")
+    if verdict not in VALID_VERDICTS:
+        raise ValueError(f"Invalid verdict: {verdict}")
+    if source not in VALID_SOURCES:
+        raise ValueError(f"Invalid source: {source}")
+
+    ex_id = explicit_example_id or f"ex_{uuid.uuid4().hex[:12]}"
+    example = DatasetExample(
+        example_id=ex_id,
+        chart_id=chart_id,
+        question_id=question_id,
+        question_type=question_type,
+        user_question=user_question,
+        conversation_history=conversation_history or [],
+        chart_facts=chart_facts,
+        fired_rules=list(fired_rules or []),
+        citations=list(citations or []),
+        verdict=verdict,
+        rationale=rationale,
+        response=response,
+        source=source,
+        chart_facts_version=chart_facts_version,
+        rule_engine_version=rule_engine_version,
+        teacher_model=teacher_model,
+        review_status="pending",
+        dataset_version=dataset_version,
+        split=split,
+    )
+    db.add(example)
+    await db.commit()
+    await db.refresh(example)
+    return example
+
+
+def validate_example_for_approval(
+    example: DatasetExample,
+    chart: Optional[BirthChart],
+    linked_user: Optional[User] = None,
+    valid_rule_ids: Optional[set] = None,
+) -> Tuple[bool, List[str]]:
+    """
+    Audits a DatasetExample before approval.
+    Returns (is_valid, reasons).
+    """
+    import json
+    import re
+
+    reasons: List[str] = []
+    allowed_rules = valid_rule_ids or VERIFIED_RULE_IDS
+
+    # 1. Valid chart exists
+    if chart is None:
+        reasons.append("Missing linked BirthChart record.")
+
+    # 2. Rule IDs exist in verified rule registry
+    fired = list(example.fired_rules or [])
+    unknown_rules = [r for r in fired if r not in allowed_rules]
+    if unknown_rules:
+        reasons.append(f"Unverified rule IDs in fired_rules: {unknown_rules}")
+
+    # 3. Citations reference rules actually fired
+    cites = list(example.citations or [])
+    uncited_or_invalid = [c for c in cites if c not in fired]
+    if uncited_or_invalid:
+        reasons.append(f"Citations must be a subset of fired_rules; invalid: {uncited_or_invalid}")
+
+    # 4. Response is non-empty and free of <think> blocks
+    resp_text = (example.response or "").strip()
+    if not resp_text:
+        reasons.append("Response is empty.")
+    if "<think>" in resp_text.lower() or "</think>" in resp_text.lower():
+        reasons.append("Response contains forbidden <think> tags.")
+
+    # 5. No personal identifiers in exportable fields
+    export_blob = json.dumps(
+        {
+            "chart_facts": example.chart_facts,
+            "user_question": example.user_question,
+            "response": resp_text,
+            "rationale": example.rationale,
+        },
+        ensure_ascii=False,
+    )
+    if re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", export_blob):
+        reasons.append("Email address detected in exportable fields.")
+    if linked_user and linked_user.name and len(linked_user.name.strip()) >= 3:
+        uname = linked_user.name.strip()
+        if uname.lower() not in {"guest", "seeker", "user"} and re.search(rf"\b{re.escape(uname)}\b", export_blob, re.I):
+            reasons.append(f"User name '{uname}' detected in exportable fields.")
+
+    # 6. Required quality checks
+    if example.question_type not in VALID_QUESTION_TYPES:
+        reasons.append(f"Invalid question_type: {example.question_type}")
+    if example.verdict not in VALID_VERDICTS:
+        reasons.append(f"Invalid verdict: {example.verdict}")
+    if chart is not None and not chart.birth_time_known and example.verdict != "unavailable":
+        # Missing birth time cannot claim house/lagna predictions
+        if (example.chart_facts or {}).get("lagna") or (example.chart_facts or {}).get("ascendant"):
+            reasons.append("birth_time_known=False chart contains fabricated lagna/ascendant.")
+
+    return len(reasons) == 0, reasons
+
+
+async def approve_dataset_example(
+    db: AsyncSession,
+    example_id: str,
+    reviewed_by: str,
+) -> Tuple[Optional[DatasetExample], bool, List[str]]:
+    """
+    Audited approval operation: verifies chart validity, rule IDs, citations,
+    non-empty clean response, PII exclusion, and quality checks before approving.
+    """
+    res = await db.execute(select(DatasetExample).where(DatasetExample.example_id == example_id))
+    example = res.scalars().first()
+    if not example:
+        return None, False, [f"DatasetExample '{example_id}' not found."]
+
+    chart_res = await db.execute(select(BirthChart).where(BirthChart.chart_id == example.chart_id))
+    chart = chart_res.scalars().first()
+
+    linked_user = None
+    if chart and chart.user_id:
+        u_res = await db.execute(select(User).where(User.id == chart.user_id))
+        linked_user = u_res.scalars().first()
+
+    ok, reasons = validate_example_for_approval(example, chart, linked_user=linked_user)
+    if not ok:
+        return example, False, reasons
+
+    example.review_status = "approved"
+    example.reviewed_at = datetime.datetime.now(datetime.timezone.utc)
+    example.reviewed_by = reviewed_by
+    await db.commit()
+    await db.refresh(example)
+    return example, True, []
+
+
+async def fetch_approved_examples_for_export(
+    db: AsyncSession,
+    dataset_version: Optional[str] = None,
+) -> List[DatasetExample]:
+    """
+    Returns ONLY approved DatasetExample rows for JSONL export.
+    """
+    stmt = select(DatasetExample).where(DatasetExample.review_status == "approved")
+    if dataset_version:
+        stmt = stmt.where(DatasetExample.dataset_version == dataset_version)
+    stmt = stmt.order_by(DatasetExample.created_at.asc())
+    res = await db.execute(stmt)
+    return list(res.scalars().all())

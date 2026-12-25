@@ -30,23 +30,167 @@ TOTAL_YEARS = 120.0
 NAKSHATRA_SPAN = 360.0 / 27.0  # 13.3333333333 degrees
 
 
+def calculate_strict_vimshottari_dasha(
+    *,
+    birth_dt_utc: datetime,
+    moon_longitude: float,
+    reference_dt_utc: datetime,
+) -> Dict[str, Any]:
+    """
+    Exact Vimshottari Dasha chronology from sidereal Moon longitude at a fixed
+    reference datetime (UTC). Never substitutes a default Moon degree (e.g. 45.0)
+    or hardcoded 2024-2029 dates.
+    """
+    if moon_longitude is None:
+        raise ValueError("Exact moon_longitude is required for strict Vimshottari Dasha calculation.")
+    if birth_dt_utc.tzinfo is None:
+        birth_dt_utc = birth_dt_utc.replace(tzinfo=timezone.utc)
+    if reference_dt_utc.tzinfo is None:
+        reference_dt_utc = reference_dt_utc.replace(tzinfo=timezone.utc)
+
+    try:
+        from backend.ephemeris import NAKSHATRA_NAMES
+    except ImportError:
+        from ephemeris import NAKSHATRA_NAMES
+
+    SIDEREAL_YEAR_DAYS = 365.242199  # Tropical/mean astronomical year conversion
+    moon_deg = float(moon_longitude) % 360.0
+    nak_idx = int(moon_deg // NAKSHATRA_SPAN) % 27
+    deg_in_nak = moon_deg % NAKSHATRA_SPAN
+    fraction_traversed = deg_in_nak / NAKSHATRA_SPAN
+
+    start_lord_idx = nak_idx % len(VIMSHOTTARI_LORDS)
+    birth_lord, birth_total_years = VIMSHOTTARI_LORDS[start_lord_idx]
+    balance_years = birth_total_years * (1.0 - fraction_traversed)
+
+    # Build chronological Mahadasha periods covering full 120-year cycle from birth
+    md_periods: list[Dict[str, Any]] = []
+    cursor_dt = birth_dt_utc
+    first_end_dt = cursor_dt + timedelta(days=balance_years * SIDEREAL_YEAR_DAYS)
+    md_periods.append({
+        "lord": birth_lord,
+        "years": round(balance_years, 6),
+        "full_cycle_years": birth_total_years,
+        "start_date": cursor_dt.isoformat(),
+        "end_date": first_end_dt.isoformat(),
+    })
+    cursor_dt = first_end_dt
+
+    for offset in range(1, 10):
+        idx = (start_lord_idx + offset) % len(VIMSHOTTARI_LORDS)
+        lord, yrs = VIMSHOTTARI_LORDS[idx]
+        end_dt = cursor_dt + timedelta(days=yrs * SIDEREAL_YEAR_DAYS)
+        md_periods.append({
+            "lord": lord,
+            "years": float(yrs),
+            "full_cycle_years": yrs,
+            "start_date": cursor_dt.isoformat(),
+            "end_date": end_dt.isoformat(),
+        })
+        cursor_dt = end_dt
+
+    # Locate active Mahadasha at reference_dt_utc
+    ref_iso = reference_dt_utc.isoformat()
+    active_md_idx_in_list = len(md_periods) - 1
+    for i, md in enumerate(md_periods):
+        if md["start_date"] <= ref_iso < md["end_date"]:
+            active_md_idx_in_list = i
+            break
+    if ref_iso < md_periods[0]["start_date"]:
+        active_md_idx_in_list = 0
+
+    active_md = md_periods[active_md_idx_in_list]
+    active_md_lord = active_md["lord"]
+    active_md_lord_idx = next(idx for idx, (l, _) in enumerate(VIMSHOTTARI_LORDS) if l == active_md_lord)
+    active_md_full_years = active_md["full_cycle_years"]
+
+    # Compute full chronological Antardashas for the active Mahadasha
+    # For the birth Mahadasha, the theoretical start was (first_end_dt - birth_total_years)
+    md_end_dt = datetime.fromisoformat(active_md["end_date"])
+    md_theoretical_start = md_end_dt - timedelta(days=active_md_full_years * SIDEREAL_YEAR_DAYS)
+
+    ad_periods: list[Dict[str, Any]] = []
+    ad_cursor = md_theoretical_start
+    for j in range(len(VIMSHOTTARI_LORDS)):
+        c_idx = (active_md_lord_idx + j) % len(VIMSHOTTARI_LORDS)
+        ad_lord_name, ad_span_base = VIMSHOTTARI_LORDS[c_idx]
+        ad_years = (active_md_full_years * ad_span_base) / TOTAL_YEARS
+        ad_end = ad_cursor + timedelta(days=ad_years * SIDEREAL_YEAR_DAYS)
+        ad_periods.append({
+            "lord": ad_lord_name,
+            "years": round(ad_years, 6),
+            "start_date": ad_cursor.isoformat(),
+            "end_date": ad_end.isoformat(),
+        })
+        ad_cursor = ad_end
+
+    active_ad = ad_periods[-1]
+    active_ad_idx = len(ad_periods) - 1
+    for j, ad in enumerate(ad_periods):
+        if ad["start_date"] <= ref_iso < ad["end_date"]:
+            active_ad = ad
+            active_ad_idx = j
+            break
+
+    upcoming_mds = md_periods[active_md_idx_in_list + 1 : active_md_idx_in_list + 4]
+    upcoming_ads = ad_periods[active_ad_idx + 1 : active_ad_idx + 4]
+
+    return {
+        "source": "SwissEphemeris_VimshottariEngine",
+        "reference_date": ref_iso,
+        "birth_nakshatra": NAKSHATRA_NAMES[nak_idx],
+        "birth_nakshatra_index": nak_idx,
+        "birth_mahadasha": birth_lord,
+        "remaining_birth_mahadasha_years": round(balance_years, 6),
+        "active_mahadasha": active_md_lord,
+        "active_mahadasha_start": active_md["start_date"],
+        "active_mahadasha_end": active_md["end_date"],
+        "active_antardasha": active_ad["lord"],
+        "active_antardasha_start": active_ad["start_date"],
+        "active_antardasha_end": active_ad["end_date"],
+        "mahadasha": active_md_lord,
+        "antardasha": active_ad["lord"],
+        "mahadasha_periods": md_periods,
+        "antardasha_periods": ad_periods,
+        "upcoming_mahadashas": upcoming_mds,
+        "upcoming_antardashas": upcoming_ads,
+    }
+
+
 def calculate_offline_dasha_hierarchy(
     birth_year: int,
     birth_month: int,
     birth_day: int,
     birth_hour: float,
-    moon_longitude: Optional[float] = None
+    moon_longitude: Optional[float] = None,
+    reference_dt: Optional[datetime] = None,
+    strict: bool = False,
 ) -> Dict[str, Any]:
     """
     Computes exact Mahadasha, Antardasha, and Pratyantardasha using
     Vedic Vimshottari astronomical mathematics from Moon longitude.
     """
-    now = datetime.now(timezone.utc)
-    birth_dt = datetime(birth_year, birth_month, birth_day, tzinfo=timezone.utc)
+    if strict and moon_longitude is None:
+        raise ValueError("moon_longitude is required when strict=True.")
+
+    now = reference_dt if reference_dt is not None else datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    birth_dt = datetime(birth_year, birth_month, birth_day, tzinfo=timezone.utc) + timedelta(hours=float(birth_hour or 0.0))
+
+    if moon_longitude is not None:
+        strict_res = calculate_strict_vimshottari_dasha(
+            birth_dt_utc=birth_dt,
+            moon_longitude=float(moon_longitude),
+            reference_dt_utc=now,
+        )
+        strict_res["pratyantardasha"] = strict_res["active_antardasha"]
+        return strict_res
+
     elapsed_years = max(0.0, (now - birth_dt).total_seconds() / (365.25 * 86400.0))
 
-    # If Moon longitude not available, approximate via default Moon degree
-    moon_deg = (moon_longitude if moon_longitude is not None else 45.0) % 360.0
+    # Legacy non-strict fallback only when moon_longitude is omitted
+    moon_deg = 45.0
     nak_idx = int(moon_deg // NAKSHATRA_SPAN)
     deg_in_nak = moon_deg % NAKSHATRA_SPAN
     fraction_traversed = deg_in_nak / NAKSHATRA_SPAN
@@ -357,4 +501,50 @@ def resolve_safe_user_dasha_profile(
     if chart_data and not res.get("chart_data"):
         res["chart_data"] = chart_data
     return res
+
+
+def assess_dasha_uncertainty(
+    birth_year: int,
+    birth_month: int,
+    birth_day: int,
+    birth_time_known: bool = True,
+    timezone_offset: float = 5.5,
+) -> Dict[str, Any]:
+    """
+    When birth_time_known=False, checks whether the Moon crosses a Nakshatra
+    boundary during the 24-hour birth date and returns an explicit uncertainty
+    payload instead of fabricating exact Mahadasha/Antardasha dates.
+    """
+    if birth_time_known:
+        return {"birth_time_known": True, "dasha_uncertain": False}
+
+    try:
+        try:
+            from backend.ephemeris import get_birth_date_uncertainty
+        except ImportError:
+            from ephemeris import get_birth_date_uncertainty
+        unc = get_birth_date_uncertainty(birth_year, birth_month, birth_day, timezone_offset=timezone_offset)
+        return {
+            "birth_time_known": False,
+            "dasha_uncertain": True,
+            "nakshatra_uncertain": unc.get("nakshatra_uncertain", True),
+            "starting_dasha_lord_candidates": unc.get("starting_dasha_lord_candidates", []),
+            "current_mahadasha": None,
+            "current_antardasha": None,
+            "reason": (
+                "Exact birth time is unknown; Moon longitude and Vimshottari Dasha "
+                "balance/Antardasha dates cannot be determined reliably."
+            ),
+        }
+    except Exception:
+        return {
+            "birth_time_known": False,
+            "dasha_uncertain": True,
+            "nakshatra_uncertain": True,
+            "starting_dasha_lord_candidates": [],
+            "current_mahadasha": None,
+            "current_antardasha": None,
+            "reason": "Birth time is unknown; Dasha timing is unavailable.",
+        }
+
 

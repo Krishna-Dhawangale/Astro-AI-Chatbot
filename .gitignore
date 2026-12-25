@@ -32,3 +32,9 @@ backend/**/.env
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Dataset venv, large raw/master snapshots, logs, scratch
+.venv_dataset/
+backups/
+scratch/
+backend/logs/*.jsonl

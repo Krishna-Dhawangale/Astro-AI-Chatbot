@@ -1205,10 +1205,28 @@ class ChatRequest(BaseModel):
     birth_year: int = 2000
     birth_month: int = 1
     birth_day: int = 1
-    birth_hour: float = 12.0
+    birth_hour: Optional[float] = None
+    birth_time_known: Optional[bool] = None
     latitude: float = 20.5937
     longitude: float = 78.9629
     timezone: float = 5.5
+
+
+def resolve_birth_time_state(request: Any) -> Tuple[bool, Optional[float]]:
+    """
+    Determines whether birth time is genuinely known without falling back to a
+    silent noon (12.0) default.
+    """
+    explicit_flag = getattr(request, "birth_time_known", None)
+    raw_hour = getattr(request, "birth_hour", None)
+    if explicit_flag is False:
+        return False, None
+    if raw_hour is None:
+        return False, None
+    try:
+        return True, float(raw_hour)
+    except (TypeError, ValueError):
+        return False, None
 
 
 class ApiChatRequest(BaseModel):
@@ -1222,9 +1240,10 @@ class BirthDetailsRequest(BaseModel):
     year: int
     month: int
     day: int
-    hour: int
-    minute: int
+    hour: Optional[int] = None
+    minute: Optional[int] = None
     second: int = 0
+    birth_time_known: bool = True
     latitude: float
     longitude: float
     timezone: float = 5.5
@@ -1546,19 +1565,23 @@ def build_gemini_prompt(
                 planet_details.append(f"{planet_name}: {placement}")
     planet_summary = "; ".join(planet_details) or "No additional planet details returned."
     dasha_summary = json.dumps(dasha_data, ensure_ascii=False)[:2500] if dasha_data else "Not requested for this query."
-    b_hour_val = float(getattr(request, "birth_hour", 12.0) or 12.0)
-    birth_seconds = round((b_hour_val % 24) * 60 * 60)
-    birth_hour_int, remaining_seconds = divmod(birth_seconds, 60 * 60)
-    birth_minute, birth_second = divmod(remaining_seconds, 60)
+    bt_known, b_hour_val = resolve_birth_time_state(request)
     b_year = int(getattr(request, "birth_year", 2000) or 2000)
     b_month = int(getattr(request, "birth_month", 1) or 1)
     b_day = int(getattr(request, "birth_day", 1) or 1)
     b_lat = float(getattr(request, "latitude", 28.6139) or 28.6139)
     b_lon = float(getattr(request, "longitude", 77.2090) or 77.2090)
     b_tz = float(getattr(request, "timezone", 5.5) or 5.5)
+    if bt_known and b_hour_val is not None:
+        birth_seconds = round((b_hour_val % 24) * 60 * 60)
+        birth_hour_int, remaining_seconds = divmod(birth_seconds, 60 * 60)
+        birth_minute, birth_second = divmod(remaining_seconds, 60)
+        time_str = f"{birth_hour_int:02d}:{birth_minute:02d}:{birth_second:02d}"
+    else:
+        time_str = "UNKNOWN (birth_time_known=false; do NOT invent Ascendant or houses)"
     birth_context = (
         f"{b_year:04d}-{b_month:02d}-{b_day:02d} "
-        f"{birth_hour_int:02d}:{birth_minute:02d}:{birth_second:02d}; "
+        f"{time_str}; "
         f"latitude {b_lat}, longitude {b_lon}, timezone UTC{b_tz:+g}"
     )
     recent_history = json.dumps((chat_history or [])[-8:], ensure_ascii=False)[:3000]
@@ -2781,7 +2804,7 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
         getattr(request, "birth_year", 2000) == 2000
         and getattr(request, "birth_month", 1) == 1
         and getattr(request, "birth_day", 1) == 1
-        and getattr(request, "birth_hour", 12.0) == 12.0
+        and getattr(request, "birth_hour", None) is None
     )
     if is_default_birth:
         try:
@@ -2793,21 +2816,22 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
                 request.birth_year = saved_db["birth_year"]
                 request.birth_month = saved_db["birth_month"]
                 request.birth_day = saved_db["birth_day"]
-                request.birth_hour = saved_db["birth_hour"]
+                request.birth_hour = saved_db.get("birth_hour")
+                if "birth_time_known" in saved_db:
+                    request.birth_time_known = saved_db["birth_time_known"]
                 request.latitude = saved_db["latitude"]
                 request.longitude = saved_db["longitude"]
                 request.timezone = saved_db["timezone"]
                 if getattr(request, "name", None) in ("Guest", "Seeker", "", None) and saved_db.get("name"):
                     request.name = saved_db["name"]
                 logger.info(
-                    "[USER PROFILE] Hydrated saved birth profile for '%s' in _handle_chat_response: %04d-%02d-%02d %.2fh (lat: %.4f, lon: %.4f)",
+                    "[USER PROFILE] Hydrated saved birth profile for '%s' in _handle_chat_response: %04d-%02d-%02d (birth_time_known=%s, hour=%s)",
                     request.name,
                     request.birth_year,
                     request.birth_month,
                     request.birth_day,
+                    getattr(request, "birth_time_known", None),
                     request.birth_hour,
-                    request.latitude,
-                    request.longitude,
                 )
         except Exception as db_fetch_err:
             logger.warning("[USER PROFILE] Could not fetch saved birth details from DB: %s", db_fetch_err)
@@ -2850,14 +2874,18 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
     safe_year = int(getattr(request, "birth_year", 2000) or 2000)
     safe_month = int(getattr(request, "birth_month", 1) or 1)
     safe_day = int(getattr(request, "birth_day", 1) or 1)
-    safe_hour = float(getattr(request, "birth_hour", 12.0) or 12.0)
+    birth_time_known, safe_hour = resolve_birth_time_state(request)
     safe_lat = float(getattr(request, "latitude", 28.6139) or 28.6139)
     safe_lon = float(getattr(request, "longitude", 77.2090) or 77.2090)
     safe_tz = float(getattr(request, "timezone", 5.5) or 5.5)
 
-    birth_seconds = round((safe_hour % 24) * 60 * 60)
-    birth_hour_int, remaining_seconds = divmod(birth_seconds, 60 * 60)
-    birth_minute, birth_second = divmod(remaining_seconds, 60)
+    if birth_time_known and safe_hour is not None:
+        birth_seconds = round((safe_hour % 24) * 60 * 60)
+        birth_hour_int, remaining_seconds = divmod(birth_seconds, 60 * 60)
+        birth_minute, birth_second = divmod(remaining_seconds, 60)
+    else:
+        birth_hour_int, birth_minute, birth_second = None, None, 0
+
     birth_details = BirthDetailsRequest(
         year=safe_year,
         month=safe_month,
@@ -2865,6 +2893,7 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
         hour=birth_hour_int,
         minute=birth_minute,
         second=birth_second,
+        birth_time_known=birth_time_known,
         latitude=safe_lat,
         longitude=safe_lon,
         timezone=safe_tz,
@@ -2872,7 +2901,7 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
 
     current_birth_key = (
         safe_year, safe_month, safe_day,
-        birth_hour_int, birth_minute, birth_second,
+        birth_time_known, birth_hour_int, birth_minute, birth_second,
         round(safe_lat, 4), round(safe_lon, 4), safe_tz
     )
     previous_birth_key = USER_SESSIONS[request.user_id].get("birth_key")
@@ -2887,6 +2916,7 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
     USER_SESSIONS[request.user_id]["profile"]["birth_month"] = safe_month
     USER_SESSIONS[request.user_id]["profile"]["birth_day"] = safe_day
     USER_SESSIONS[request.user_id]["profile"]["birth_hour"] = safe_hour
+    USER_SESSIONS[request.user_id]["profile"]["birth_time_known"] = birth_time_known
     USER_SESSIONS[request.user_id]["profile"]["latitude"] = safe_lat
     USER_SESSIONS[request.user_id]["profile"]["longitude"] = safe_lon
     USER_SESSIONS[request.user_id]["profile"]["timezone"] = safe_tz
@@ -2983,34 +3013,142 @@ async def _handle_chat_response(request: ChatRequest, session_id: Optional[str] 
         })
 
     # Fetch API or local Swiss Ephemeris sidereal signs without blocking the event loop.
-    try:
-        astro_features, _api_chart_data = await run_in_threadpool(
-            get_chart_from_api,
-            birth_details,
-        )
-    except Exception as e:
-        logger.warning("Error obtaining chart features: %s; using local defaults", e)
-        astro_features = [2, 8, 2, 10, 8, 0, 7, 0, 3, 9]
-        fallback_asc_idx = astro_features[0] % 12
-        _api_chart_data = {
-            "statusCode": 200,
-            "output": {
-                name: {
-                    "zodiac_sign_name": ZODIAC_SIGNS[astro_features[i] % 12],
-                    "current_sign": (astro_features[i] % 12) + 1,
-                    "house_number": ((astro_features[i] % 12 - fallback_asc_idx) % 12) + 1,
-                }
-                for i, name in enumerate([
-                    "Ascendant", "Sun", "Moon", "Mars", "Mercury",
-                    "Jupiter", "Venus", "Saturn", "Rahu", "Ketu"
-                ])
+    if not birth_time_known:
+        try:
+            try:
+                from backend.ephemeris import get_birth_date_uncertainty
+                from backend.dasha_calculator import assess_dasha_uncertainty
+            except ImportError:
+                from ephemeris import get_birth_date_uncertainty
+                from dasha_calculator import assess_dasha_uncertainty
+            unc_chart = get_birth_date_uncertainty(safe_year, safe_month, safe_day, timezone_offset=safe_tz)
+            dasha_unc = assess_dasha_uncertainty(
+                safe_year, safe_month, safe_day, birth_time_known=False, timezone_offset=safe_tz
+            )
+        except Exception as unc_err:
+            logger.warning("Uncertainty evaluation failed: %s", unc_err)
+            unc_chart = {
+                "birth_time_known": False, "ascendant": None, "houses": {}, "planets": {},
+                "moon_sign": None, "moon_sign_uncertain": True, "moon_sign_candidates": [],
+                "sun_sign": None, "sun_sign_uncertain": True, "nakshatra_uncertain": True,
+                "starting_dasha_lord_candidates": [], "dasha_uncertain": True,
             }
+            dasha_unc = {"birth_time_known": False, "dasha_uncertain": True}
+
+        asc_sign = None
+        sun_sign = unc_chart.get("sun_sign")
+        moon_sign = unc_chart.get("moon_sign")
+        norm_chart = {
+            "birth_time_known": False,
+            "ascendant": None,
+            "houses": {},
+            "planets": unc_chart.get("planets", {}),
+            "moon_sign_uncertain": unc_chart.get("moon_sign_uncertain", True),
+            "moon_sign_candidates": unc_chart.get("moon_sign_candidates", []),
+            "sun_sign_uncertain": unc_chart.get("sun_sign_uncertain", True),
+            "dasha_uncertain": dasha_unc.get("dasha_uncertain", True),
+            "nakshatra_uncertain": dasha_unc.get("nakshatra_uncertain", True),
+            "starting_dasha_lord_candidates": dasha_unc.get("starting_dasha_lord_candidates", []),
         }
 
-    asc_sign = ZODIAC_SIGNS[int(astro_features[0]) % 12] if len(astro_features) > 0 else "Aries"
-    sun_sign = ZODIAC_SIGNS[int(astro_features[1]) % 12] if len(astro_features) > 1 else "Taurus"
-    moon_sign = ZODIAC_SIGNS[int(astro_features[2]) % 12] if len(astro_features) > 2 else "Gemini"
-    norm_chart = normalize_api_response(_api_chart_data)
+        q_low_bt = request.query.lower().strip()
+        is_hinglish_bt = is_hinglish_query(request.query)
+
+        # Allow safe time-independent Moon / Sun sign lookups with explicit uncertainty check
+        is_moon_lookup = any(k in q_low_bt for k in ["moon sign", "rashi", "chandra rashi", "meri rashi"]) and not any(
+            k in q_low_bt for k in ["house", "dasha", "timing", "when", "kab", "shaadi", "marriage", "career", "job"]
+        )
+        if is_moon_lookup:
+            if not unc_chart.get("moon_sign_uncertain") and moon_sign:
+                ans_txt = (
+                    f"Bina birth time ke bhi aapki Moon sign (Chandra Rashi) **{moon_sign}** confirm hoti hai, kyunki us din Chandra rashi nahi badla. Lekin Lagna, house placements aur exact Dasha timing ke liye birth time zaroori hai."
+                    if is_hinglish_bt
+                    else f"Even without your birth time, your Moon sign is **{moon_sign}** (the Moon stayed in {moon_sign} throughout your birth date). However, your Ascendant (Lagna), house placements, and exact Dasha timing cannot be determined without your birth time."
+                )
+                verdict_bt = "favorable"
+            else:
+                cands = " or ".join(unc_chart.get("moon_sign_candidates", []) or ["two adjacent signs"])
+                ans_txt = (
+                    f"Bina birth time ke aapki exact Moon sign confirm nahi ho sakti kyunki us din Chandra **{cands}** ke beech change ho raha tha. Sahi Moon sign, Lagna aur timing ke liye birth time zaroori hai."
+                    if is_hinglish_bt
+                    else f"Without your birth time, your exact Moon sign cannot be confirmed because the Moon transitioned between **{cands}** on your birth date. Exact birth time is required to confirm your Moon sign, Ascendant, and Dasha timing."
+                )
+                verdict_bt = "unavailable"
+            USER_SESSIONS[request.user_id]["history"].append({"role": "user", "content": request.query})
+            USER_SESSIONS[request.user_id]["history"].append({"role": "assistant", "content": ans_txt})
+            return JSONResponse(content={
+                "answer": label_answer_source(ans_txt, "LOCAL"),
+                "answer_mode": "DIRECT_FACT" if verdict_bt == "favorable" else "MISSING_BIRTH_TIME",
+                "answer_source": "LOCAL",
+                "birth_time_known": False,
+                "verdict": verdict_bt,
+                "moon_sign_uncertain": unc_chart.get("moon_sign_uncertain", True),
+                "dasha_uncertain": True,
+                "evidence_complete": verdict_bt == "favorable",
+                "gemini_calls": 0,
+                "source": "local_birth_time_guard",
+            })
+
+        # For any chart/house/timing/prediction query without birth time, refuse to fabricate
+        if q_low_bt not in GREETING_KEYWORDS:
+            limitation_msg = (
+                "Bina birth time ke sahi Lagna, house placements, aur Dasha timing calculate nahi ki ja sakti, isliye main is par sahi timing ya prediction nahi bata sakta. Kripya apna approx ya exact birth time dein."
+                if is_hinglish_bt
+                else "Without your birth time (`birth_time_known: false`), I cannot determine your Ascendant (Lagna), house placements, or exact Vimshottari Dasha timing, so I cannot provide an accurate prediction for this question. Please share your birth time if available."
+            )
+            USER_SESSIONS[request.user_id]["history"].append({"role": "user", "content": request.query})
+            USER_SESSIONS[request.user_id]["history"].append({"role": "assistant", "content": limitation_msg})
+            print_no_llm_call_report("MISSING_BIRTH_TIME", "Blocked time-dependent prediction because birth_time_known=False")
+            record_production_decision_trace(
+                question=request.query, domain="other", selected_model="BIRTH_TIME_GUARD",
+                domain_confidence=1.0, intent="missing_birth_time", resolved_intent="missing_birth_time",
+                complexity="needs_chart", chart_required=True, chart_evidence=[], matched_rules=[],
+                evidence_score=0.0, evidence_status="unavailable", answer_source="BIRTH_TIME_GUARD", gemini_calls=0,
+                llm_input_tokens=0, llm_output_tokens=0, llm_total_tokens=0, llm_call_details=[], latency_ms=1.5
+            )
+            return JSONResponse(content={
+                "answer": label_answer_source(limitation_msg, "BIRTH_TIME_REQUIRED"),
+                "answer_mode": "MISSING_BIRTH_TIME",
+                "answer_source": "BIRTH_TIME_GUARD",
+                "birth_time_known": False,
+                "verdict": "unavailable",
+                "moon_sign_uncertain": unc_chart.get("moon_sign_uncertain", True),
+                "dasha_uncertain": True,
+                "evidence_complete": False,
+                "gemini_calls": 0,
+                "evidence_ids": [],
+                "source": "birth_time_guard",
+            })
+    else:
+        try:
+            astro_features, _api_chart_data = await run_in_threadpool(
+                get_chart_from_api,
+                birth_details,
+            )
+        except Exception as e:
+            logger.warning("Error obtaining chart features: %s; using local defaults", e)
+            astro_features = [2, 8, 2, 10, 8, 0, 7, 0, 3, 9]
+            fallback_asc_idx = astro_features[0] % 12
+            _api_chart_data = {
+                "statusCode": 200,
+                "output": {
+                    name: {
+                        "zodiac_sign_name": ZODIAC_SIGNS[astro_features[i] % 12],
+                        "current_sign": (astro_features[i] % 12) + 1,
+                        "house_number": ((astro_features[i] % 12 - fallback_asc_idx) % 12) + 1,
+                    }
+                    for i, name in enumerate([
+                        "Ascendant", "Sun", "Moon", "Mars", "Mercury",
+                        "Jupiter", "Venus", "Saturn", "Rahu", "Ketu"
+                    ])
+                }
+            }
+
+        asc_sign = ZODIAC_SIGNS[int(astro_features[0]) % 12] if len(astro_features) > 0 else "Aries"
+        sun_sign = ZODIAC_SIGNS[int(astro_features[1]) % 12] if len(astro_features) > 1 else "Taurus"
+        moon_sign = ZODIAC_SIGNS[int(astro_features[2]) % 12] if len(astro_features) > 2 else "Gemini"
+        norm_chart = normalize_api_response(_api_chart_data)
+        norm_chart["birth_time_known"] = True
 
     # ---------------------------------------------------------------------------
     # Requirement 4: Astrological House-Related Query Handling (Bhava Karakas)
@@ -4476,6 +4614,41 @@ async def _handle_chat(
                 user_id=session_id,
                 user_profile=u_profile,
             )
+
+            # Phase 4: Non-blocking dataset collection (review_status='pending', split='unassigned')
+            try:
+                try:
+                    from backend.dataset.collector import collect_chat_example
+                except ImportError:
+                    from dataset.collector import collect_chat_example
+                bt_known_c, hr_c = resolve_birth_time_state(request)
+                chart_facts_c = {
+                    "birth_time_known": bt_known_c,
+                    "moon_sign_uncertain": bool(resp_dict.get("moon_sign_uncertain", False)),
+                    "dasha_uncertain": bool(resp_dict.get("dasha_uncertain", False)),
+                }
+                if bt_known_c and resp_dict.get("house_sign"):
+                    chart_facts_c["house_sign"] = resp_dict.get("house_sign")
+                await collect_chat_example(
+                    birth_year=int(getattr(request, "birth_year", 2000) or 2000),
+                    birth_month=int(getattr(request, "birth_month", 1) or 1),
+                    birth_day=int(getattr(request, "birth_day", 1) or 1),
+                    birth_time_known=bt_known_c,
+                    birth_hour=hr_c,
+                    latitude=float(getattr(request, "latitude", 28.6139) or 28.6139),
+                    longitude=float(getattr(request, "longitude", 77.2090) or 77.2090),
+                    timezone_offset=float(getattr(request, "timezone", 5.5) or 5.5),
+                    chart_facts=chart_facts_c,
+                    user_question=request.query,
+                    response_text=str(bot_text),
+                    detected_domain=intents[0] if intents else None,
+                    conversation_history=user_session_data.get("history", []),
+                    user_id=session_id,
+                    teacher_model=resp_dict.get("answer_source") or exec_mode,
+                    source="live_user",
+                )
+            except Exception as collect_err:
+                logger.warning("[DATASET COLLECTOR] Non-blocking hook failed in /chat: %s", collect_err)
         except Exception as log_err:
             err_trace = traceback.format_exc()
             print(f"[RENDER DATABASE ERROR] Failed to log JSON chat interaction: {log_err}\n{err_trace}", flush=True)
